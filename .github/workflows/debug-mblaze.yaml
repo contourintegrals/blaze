@@ -138,3 +138,40 @@ jobs:
           echo "=== ASAN detect_leaks=0 test_diag ==="
           ASAN_OPTIONS=detect_leaks=0 timeout 60 /tmp/test_diag /tmp/clang-test
           echo "lsan0-exit=$?"
+      - name: No-PIE probe
+        shell: bash
+        run: |
+          set +e
+          cd "$GITHUB_WORKSPACE/tools/mblaze"
+          FLAGS="-std=c99 -O0 -Wall -Wextra -Werror -Wpedantic -Wconversion -fsanitize=address,undefined -fno-sanitize-recover=all"
+          SRCS="src/arena.c src/diag.c src/lexer.c src/macro.c src/clone.c src/core_prelude.c src/const_eval.c src/trait_solver.c src/workspace.c src/process_pool.c src/parser.c src/resolve.c src/emit_c99.c src/main.c"
+          echo "=== build -no-pie variants ==="
+          clang $FLAGS -no-pie $SRCS -lm -o /tmp/clang-nopie
+          echo "nopie-build-exit=$?"
+          clang $FLAGS -no-pie '-DMB_DIAG_TEMP_PREFIX="/tmp/clang-nopie"' src/diag.c tests/test_diag.c -o /tmp/test_diag_nopie
+          echo "nopie-diagbuild-exit=$?"
+          file /tmp/clang-test /tmp/clang-nopie 2>/dev/null || true
+          echo "=== nopie direct x30 ==="
+          fail=0
+          for i in $(seq 30); do
+            timeout 30 /tmp/clang-nopie /tmp/parse_bad.rs >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 1 ]; then fail=$((fail+1)); echo "iter$i rc=$rc"; head -c 300 /tmp/err.txt; echo; fi
+          done
+          echo "nopie-direct-failures=$fail/30"
+          echo "=== nopie test_diag x10 ==="
+          fail=0
+          for i in $(seq 10); do
+            timeout 60 /tmp/test_diag_nopie /tmp/clang-nopie >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 0 ]; then fail=$((fail+1)); echo "iter$i rc=$rc"; head -c 500 /tmp/err.txt; echo; fi
+          done
+          echo "nopie-diag-failures=$fail/10"
+          echo "=== pie direct x50 (rate check) ==="
+          fail=0
+          for i in $(seq 50); do
+            timeout 30 /tmp/clang-test /tmp/parse_bad.rs >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 1 ]; then fail=$((fail+1)); fi
+          done
+          echo "pie-direct-failures=$fail/50"
