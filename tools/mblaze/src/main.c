@@ -1174,23 +1174,40 @@ static void *mblaze_main_thread(void *ctx) {
 
 int main(int argc, char **argv) {
 #if defined(MB_HAVE_PTHREAD)
+    fprintf(stderr, "DEBUG: pthread wrapper engaged\n");
     {
         MbMainArgs args;
         pthread_attr_t attr;
         pthread_t thread;
+        int rc_init;
+        int rc_stack = -1;
+        int rc_create = -1;
+        int rc_join = -1;
         args.argc = argc;
         args.argv = argv;
         args.result = 1;
-        if (pthread_attr_init(&attr) == 0) {
-            const int spawned =
-                pthread_attr_setstacksize(&attr, (size_t)(256u * 1024u * 1024u)) == 0 &&
-                pthread_create(&thread, &attr, mblaze_main_thread, &args) == 0;
+        rc_init = pthread_attr_init(&attr);
+        fprintf(stderr, "DEBUG: pthread_attr_init rc=%d\n", rc_init);
+        if (rc_init == 0) {
+            rc_stack = pthread_attr_setstacksize(&attr, (size_t)(256u * 1024u * 1024u));
+            fprintf(stderr, "DEBUG: pthread_attr_setstacksize(256MiB) rc=%d\n", rc_stack);
+            if (rc_stack == 0) {
+                rc_create = pthread_create(&thread, &attr, mblaze_main_thread, &args);
+                fprintf(stderr, "DEBUG: pthread_create rc=%d\n", rc_create);
+            }
             (void)pthread_attr_destroy(&attr);
-            if (spawned && pthread_join(thread, NULL) == 0) {
-                return args.result;
+            if (rc_create == 0) {
+                rc_join = pthread_join(thread, NULL);
+                fprintf(stderr, "DEBUG: pthread_join rc=%d result=%d\n", rc_join, args.result);
+                if (rc_join == 0) {
+                    return args.result;
+                }
             }
         }
     }
+    fprintf(stderr, "DEBUG: falling back to direct mblaze_main\n");
+#else
+    fprintf(stderr, "DEBUG: MB_HAVE_PTHREAD not defined, direct mblaze_main\n");
 #endif
     return mblaze_main(argc, argv);
 }
