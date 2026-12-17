@@ -1,0 +1,66 @@
+name: debug-mblaze
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: debug-mblaze-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  debug:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    container:
+      image: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/mblaze
+      - name: Diagnose mblaze container crash
+        shell: bash
+        run: |
+          set +e
+          echo "=== env ==="
+          ulimit -s
+          ulimit -a
+          free -h
+          nproc
+          uname -a
+          clang --version | head -1
+          ldd --version | head -1
+          cd "$GITHUB_WORKSPACE/tools/mblaze"
+          FLAGS="-std=c99 -O0 -Wall -Wextra -Werror -Wpedantic -Wconversion -fsanitize=address,undefined -fno-sanitize-recover=all"
+          SRCS="src/arena.c src/diag.c src/lexer.c src/macro.c src/clone.c src/core_prelude.c src/const_eval.c src/trait_solver.c src/workspace.c src/process_pool.c src/parser.c src/resolve.c src/emit_c99.c src/main.c"
+          printf '#include <stdio.h>\n#include <pthread.h>\nint main(void){printf("glibc%%d.%%d pthread-ok\\n", __GLIBC__, __GLIBC_MINOR__); return 0;}\n' > /tmp/probe.c
+          clang $FLAGS /tmp/probe.c -o /tmp/probe && /tmp/probe
+          echo "probe-exit=$?"
+          echo "=== build stage0 ==="
+          clang $FLAGS $SRCS -lm -o /tmp/clang-test
+          echo "build-exit=$?"
+          ldd /tmp/clang-test
+          if command -v nm >/dev/null; then nm /tmp/clang-test | grep -i pthread || echo "no pthread symbols"; fi
+          echo "=== direct --help (default stack) ==="
+          timeout 30 /tmp/clang-test --help
+          echo "help-exit=$?"
+          echo "=== build test_diag ==="
+          clang $FLAGS '-DMB_DIAG_TEMP_PREFIX="/tmp/clang-test"' src/diag.c tests/test_diag.c -o /tmp/test_diag
+          echo "diagbuild-exit=$?"
+          echo "=== test_diag default stack ==="
+          timeout 60 /tmp/test_diag /tmp/clang-test
+          echo "diag-exit=$?"
+          echo "=== test_diag unlimited stack ==="
+          ( ulimit -s unlimited; timeout 60 /tmp/test_diag /tmp/clang-test )
+          echo "diag-unlim-exit=$?"
+          echo "=== test_diag 64MiB stack ==="
+          ( ulimit -s 65536; timeout 60 /tmp/test_diag /tmp/clang-test )
+          echo "diag-64m-exit=$?"
+          echo "=== gdb backtrace ==="
+          apt-get update -qq >/dev/null 2>&1
+          apt-get install -y -qq gdb >/dev/null 2>&1
+          timeout 120 gdb -batch -ex run -ex "thread apply all bt" --args /tmp/test_diag /tmp/clang-test
+          echo "gdb-exit=$?"
