@@ -64,3 +64,34 @@ jobs:
           apt-get install -y -qq gdb >/dev/null 2>&1
           timeout 120 gdb -batch -ex run -ex "thread apply all bt" --args /tmp/test_diag /tmp/clang-test
           echo "gdb-exit=$?"
+      - name: Reproduce parse_bad child crash
+        shell: bash
+        run: |
+          set +e
+          cd "$GITHUB_WORKSPACE/tools/mblaze"
+          FLAGS="-std=c99 -O0 -Wall -Wextra -Werror -Wpedantic -Wconversion -fsanitize=address,undefined -fno-sanitize-recover=all"
+          SRCS="src/arena.c src/diag.c src/lexer.c src/macro.c src/clone.c src/core_prelude.c src/const_eval.c src/trait_solver.c src/workspace.c src/process_pool.c src/parser.c src/resolve.c src/emit_c99.c src/main.c"
+          printf 'fn a() { let x = ; }\nmod inner { const Y: i32 = ; }\nconst Z: i32 = ;\n' > /tmp/parse_bad.rs
+          cat /tmp/parse_bad.rs
+          echo "=== patched direct ==="
+          timeout 30 /tmp/clang-test /tmp/parse_bad.rs
+          echo "patched-exit=$?"
+          echo "=== patched direct ASAN abort ==="
+          ASAN_OPTIONS=abort_on_error=1:handle_abort=0 timeout 30 /tmp/clang-test /tmp/parse_bad.rs
+          echo "asan-exit=$?"
+          echo "=== build unpatched main.c from a4552ce39 ==="
+          git show a4552ce39:tools/mblaze/src/main.c > /tmp/main_orig.c
+          SRCS_ORIG=$(echo $SRCS | sed 's|src/main.c|/tmp/main_orig.c|')
+          clang $FLAGS $SRCS_ORIG -lm -o /tmp/clang-orig
+          echo "origbuild-exit=$?"
+          echo "=== unpatched direct ==="
+          timeout 30 /tmp/clang-orig /tmp/parse_bad.rs
+          echo "orig-exit=$?"
+          echo "=== gdb patched direct ==="
+          timeout 120 gdb -batch -ex run -ex bt -ex "thread apply all bt" --args /tmp/clang-test /tmp/parse_bad.rs
+          echo "gdb-exit=$?"
+          echo "=== strace patched direct ==="
+          apt-get install -y -qq strace >/dev/null 2>&1
+          timeout 60 strace -f -e trace=%process -o /tmp/strace.log /tmp/clang-test /tmp/parse_bad.rs
+          echo "strace-exit=$?"
+          tail -40 /tmp/strace.log
