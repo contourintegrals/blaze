@@ -95,3 +95,46 @@ jobs:
           timeout 60 strace -f -e trace=%process -o /tmp/strace.log /tmp/clang-test /tmp/parse_bad.rs
           echo "strace-exit=$?"
           tail -40 /tmp/strace.log
+      - name: Loop and layout probes
+        shell: bash
+        run: |
+          set +e
+          cd "$GITHUB_WORKSPACE/tools/mblaze"
+          printf 'fn a() { let x = ; }\nmod inner { const Y: i32 = ; }\nconst Z: i32 = ;\n' > /tmp/clang-test_diag_1a2b3c
+          echo "=== direct long temp path x20 ==="
+          fail=0
+          for i in $(seq 20); do
+            timeout 30 /tmp/clang-test /tmp/clang-test_diag_1a2b3c >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 1 ]; then fail=$((fail+1)); echo "iter$i rc=$rc"; head -c 300 /tmp/err.txt; echo; fi
+          done
+          echo "longpath-failures=$fail/20"
+          echo "=== direct short path x20 ==="
+          fail=0
+          for i in $(seq 20); do
+            timeout 30 /tmp/clang-test /tmp/parse_bad.rs >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 1 ]; then fail=$((fail+1)); echo "iter$i rc=$rc"; head -c 300 /tmp/err.txt; echo; fi
+          done
+          echo "shortpath-failures=$fail/20"
+          echo "=== test_diag x10 ==="
+          fail=0
+          for i in $(seq 10); do
+            timeout 60 /tmp/test_diag /tmp/clang-test >/tmp/out.txt 2>/tmp/err.txt
+            rc=$?
+            if [ $rc -ne 0 ]; then fail=$((fail+1)); echo "iter$i rc=$rc"; head -c 300 /tmp/err.txt; echo; fi
+          done
+          echo "diag-failures=$fail/10"
+          echo "=== stderr redirected to file, long path ==="
+          timeout 30 /tmp/clang-test /tmp/clang-test_diag_1a2b3c 2>/tmp/err.txt
+          echo "redir-exit=$?"
+          cat /tmp/err.txt
+          echo "=== setarch -R test_diag ==="
+          setarch $(uname -m) -R /tmp/test_diag /tmp/clang-test
+          echo "setarch-exit=$?"
+          echo "=== env -i direct ==="
+          env -i /tmp/clang-test /tmp/parse_bad.rs
+          echo "envi-exit=$?"
+          echo "=== ASAN detect_leaks=0 test_diag ==="
+          ASAN_OPTIONS=detect_leaks=0 timeout 60 /tmp/test_diag /tmp/clang-test
+          echo "lsan0-exit=$?"
